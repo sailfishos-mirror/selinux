@@ -730,6 +730,50 @@ def reserve(level):
     return sock
 
 
+def hold_reservation(sock):
+    """Keep the level reserved, with the socket of reserve(), for as long
+    as a process of the sandbox runs, and not only while sandbox does: the
+    sandbox goes on when sandbox is killed, and the next one could be given
+    its level.
+
+    Returns a descriptor to hand to seunshare and then close. Every process
+    of the sandbox inherits it, and a process of its own holds the socket
+    until the last of them is gone. It is the write end of a pipe that
+    nothing is read from: unlike the socket, it is of no use to the
+    program in the sandbox."""
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            # A session of its own: the signals for the job of sandbox and
+            # the hangup of its terminal are not for it.
+            os.setsid()
+            if os.fork() == 0:
+                for signum in INTERRUPTS:
+                    signal.signal(signum, signal.SIG_DFL)
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, INTERRUPTS)
+                # Keep nothing else that sandbox has: not its directory,
+                # and not its terminal or the pipes that it writes to.
+                os.chdir("/")
+                null = os.open(os.devnull, os.O_RDWR)
+                for fd in (0, 1, 2):
+                    os.dup2(null, fd)
+                keep = (0, 1, 2, r, sock.fileno())
+                for fd in sorted(int(name) for name in os.listdir("/proc/self/fd")):
+                    if fd not in keep:
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+                while os.read(r, 4096):
+                    pass
+        finally:
+            os._exit(0)
+    os.close(r)
+    os.waitpid(pid, 0)
+    return w
+
+
 def get_range():
     try:
         level = selinux.getcon_raw()[1].split(":")[4]
@@ -1228,11 +1272,17 @@ sandbox [-h] [-l level ] [-[X|M] [-H homedir] [-T tempdir]] [-I includefile ] [-
                 # Hold the signals back until that is taken care of.
                 # seunshare empties the signal mask that it inherits.
                 mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPTS)
+                held = ()
                 try:
-                    seunshare = subprocess.Popen(cmds)
+                    if self.__reservation:
+                        held = (hold_reservation(self.__reservation),)
+                    seunshare = subprocess.Popen(cmds, pass_fds=held)
                 except BaseException:
                     signal.pthread_sigmask(signal.SIG_SETMASK, mask)
                     raise
+                finally:
+                    for fd in held:
+                        os.close(fd)
                 try:
                     signal.pthread_sigmask(signal.SIG_SETMASK, mask)
                     rc = seunshare.wait()

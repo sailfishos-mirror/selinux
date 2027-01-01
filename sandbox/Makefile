@@ -65,6 +65,7 @@ test: seunshare tests/fail_caps.so tests/fail_readdir.so tests/fail_getline.so
 	@$(PYTHON) tests/test_save_prompt.py -v
 	@$(PYTHON) tests/test_seunshare_signals.py -v
 	@$(PYTHON) tests/test_interrupt.py -v
+	@$(PYTHON) tests/test_reservation.py -v
 	@$(PYTHON) tests/test_seunshare_tmpdir_private.py -v
 	@$(PYTHON) tests/test_seunshare_proc.py -v
 
